@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Jose Luis del Valle <joseluisdelvalle@gmail.com>
 # Released under the MIT License (see LICENSE).
-"""Offline tests of step 11c (benign transformation analysis; protocol v4.1). SYNTHETIC data only: no network,
+"""Offline tests of steps 11c and 11d (benign and content-altering transformation analysis; protocol v4.1). SYNTHETIC data only: no network,
 no images, no real data, no package beyond the standard library.
 
     python -m unittest discover -s tests -v
@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 import benign_transformation_analysis as bt  # noqa: E402
-from make_sample import BENIGN, HASHES, make_sample  # noqa: E402
+from make_sample import ALTERING, BENIGN, HASHES, make_sample  # noqa: E402
 
 N = 40
 
@@ -57,13 +57,18 @@ class PureFunctions(unittest.TestCase):
         self.assertEqual([bt._col(j) for j in (0, 25, 26, 74)], ["A", "Z", "AA", "BW"])
 
     def test_every_catalogue_cell_has_a_label(self):
-        self.assertEqual(set(bt.CELL_LABELS), set(BENIGN))
+        self.assertEqual(set(bt.CELL_LABELS), set(BENIGN) | set(ALTERING))
+        self.assertEqual([bt.CELL_LABELS[c] for c in ("splice_a1", "removal_a20", "copymove_a5")],
+                         ["Splice 1%", "Removal 20%", "Copy-move 5%"])
 
     def test_fields(self):
         f = bt.table_fields("phash", ["jpeg_q90", "rotate_5"])
         self.assertEqual(f, ["image_id", "original_phash", "original_d_reference", "jpeg_q90_phash",
                              "jpeg_q90_d_original", "jpeg_q90_d_reference", "rotate_5_phash", "rotate_5_d_original",
                              "rotate_5_d_reference"])
+        self.assertEqual(bt.table_fields("dhash", ["splice_a1"], mask=True),
+                         ["image_id", "original_dhash", "original_d_reference", "splice_a1_dhash",
+                          "splice_a1_mask_share", "splice_a1_d_original", "splice_a1_d_reference"])
 
 
 class EndToEnd(unittest.TestCase):
@@ -88,8 +93,9 @@ class EndToEnd(unittest.TestCase):
         listed = self.meta["outputs_sha256"]
         on_disk = {p.name for p in self.out.iterdir()} - {"run_metadata.json"}
         self.assertEqual(set(listed), on_disk)
-        self.assertEqual(set(listed), {f"benign_transformation_analysis_{h}.csv" for h in HASHES}
-                         | {"benign_transformation_analysis.xlsx"})
+        self.assertEqual(set(listed), {f"{st}_transformation_analysis_{h}.csv" for h in HASHES
+                                       for st in ("benign", "altering")}
+                         | {"benign_transformation_analysis.xlsx", "altering_transformation_analysis.xlsx"})
         for name, digest in listed.items():
             self.assertEqual(hashlib.sha256((self.out / name).read_bytes()).hexdigest(), digest)
         self.assertFalse(list(self.out.glob("*.part")))
@@ -97,11 +103,17 @@ class EndToEnd(unittest.TestCase):
     def test_run_metadata(self):
         m = self.meta
         self.assertEqual(m["script_sha256"], bt.sha256_file(HERE.parent / "benign_transformation_analysis.py"))
+        self.assertEqual(m["settings"]["script_version"], "1.1.0")
         self.assertEqual(m["counts"]["originals"], N)
-        self.assertEqual(m["counts"]["benign_cells"], 24)
-        self.assertEqual(m["counts"]["cells"], BENIGN)
-        self.assertEqual(m["counts"]["benign_copies"], N * 24)
-        self.assertEqual(m["counts"]["distances_checked"], N * 24 * 4)
+        b, a = m["counts"]["benign"], m["counts"]["altering"]
+        self.assertEqual((b["step"], b["cells"], b["copies"], b["missing_copies"]), ("11c", BENIGN, N * 24, 0))
+        self.assertEqual(b["distances_checked"], N * 24 * 4)
+        made = sum(1 for r in rows(self.src / "hashes.csv") if r["item"] in ALTERING)
+        self.assertEqual((a["step"], a["cells"], a["copies"], a["missing_copies"]),
+                         ("11d", ALTERING, made, N * 15 - made))
+        self.assertTrue(0 < made < N * 15)
+        self.assertEqual((a["distances_checked"], a["mask_shares"]), (made * 4, made))
+        self.assertEqual(sum(a["copies_per_cell"].values()), made)
         for name in bt.STEP3_FILES:
             self.assertEqual(m["inputs"]["step3"]["verified_sha256"][name], bt.sha256_file(self.src / name))
         self.assertEqual(m["inputs"]["step3b"]["verified_sha256"]["pinned_reference.csv"],
@@ -127,6 +139,92 @@ class EndToEnd(unittest.TestCase):
                     self.assertEqual(r[f"{c}_{h}"], cp)
                     self.assertEqual(int(r[f"{c}_d_original"]), pc(cp, o))
                     self.assertEqual(int(r[f"{c}_d_reference"]), pc(cp, ref[h]))
+
+    def test_altering_tables_recomputed_independently(self):
+        hashes = rows(self.src / "hashes.csv")
+        orig = {r["image_id"]: r for r in hashes if r["item"] == "original"}
+        copies = {(r["image_id"], r["item"]): r for r in hashes if r["item"] in ALTERING}
+        mask = {(r["image_id"], r["cell"]): r["mask_share"] for r in rows(self.src / "distances.csv")
+                if r["cell"] in ALTERING}
+        ref = rows(self.pin / "pinned_reference.csv")[0]
+        na = 0
+        for h in HASHES:
+            t = rows(self.out / f"altering_transformation_analysis_{h}.csv")
+            self.assertEqual(list(t[0]), bt.table_fields(h, ALTERING, mask=True))
+            self.assertEqual(len(t[0]), 3 + 4 * 15)
+            self.assertEqual([r["image_id"] for r in t], sorted(orig, key=int))
+            for r in t:
+                o = orig[r["image_id"]][h]
+                self.assertEqual((r[f"original_{h}"], int(r["original_d_reference"])), (o, pc(o, ref[h])))
+                for c in ALTERING:
+                    got = [r[f] for f in bt.cell_fields(h, c, mask=True)]
+                    if (r["image_id"], c) not in copies:
+                        self.assertEqual(got, ["n/a"] * 4)
+                        na += 1
+                        continue
+                    cp = copies[(r["image_id"], c)][h]
+                    self.assertEqual(got, [cp, mask[(r["image_id"], c)], str(pc(cp, o)), str(pc(cp, ref[h]))])
+        self.assertGreater(na, 0)
+
+    def test_altering_workbook(self):
+        path = self.out / "altering_transformation_analysis.xlsx"
+        with zipfile.ZipFile(path) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(re.findall(r'<sheet name="([^"]+)"', z.read("xl/workbook.xml").decode()),
+                             ["pHash", "aHash", "wHash", "dHash"])
+            self.assertIn('numFmtId="10"', z.read("xl/styles.xml").decode())
+            sheet = z.read("xl/worksheets/sheet4.xml").decode()
+            for label in ("Splice 1%", "Removal 10%", "Copy-move 20%", "Mask share (measured)"):
+                self.assertIn(label, sheet)
+        try:
+            import openpyxl
+        except ImportError:
+            return
+        ws = openpyxl.load_workbook(path)["dHash"]
+        self.assertEqual((ws.max_row, ws.max_column), (N + 2, 63))
+        t = rows(self.out / "altering_transformation_analysis_dhash.csv")
+        fields = bt.table_fields("dhash", ALTERING, mask=True)
+        for k, r in enumerate(t, 3):
+            for j, f in enumerate(fields, 1):
+                v = ws.cell(k, j).value
+                if r[f] == "n/a" or f.endswith("dhash"):
+                    self.assertEqual(v, r[f])
+                elif f.endswith("_mask_share"):
+                    self.assertEqual(v, float(r[f]))
+                    self.assertEqual(ws.cell(k, j).number_format, "0.00%")
+                else:
+                    self.assertEqual(v, int(r[f]))
+
+    def test_benign_outputs_keep_the_1_0_0_layout(self):
+        """Step 11c's files keep the 1.0.0 layout: 75 columns, blank (never n/a) for a missing copy, the 1.0.0
+        styles. (On the 1 December 2026 data they were checked byte for byte against 1.0.0's output.)"""
+        hashes = rows(self.src / "hashes.csv")
+        t = rows(self.out / "benign_transformation_analysis_ahash.csv")
+        self.assertEqual(list(t[0]), bt.table_fields("ahash", BENIGN))
+        self.assertEqual(len(t[0]), 75)
+        with zipfile.ZipFile(self.out / "benign_transformation_analysis.xlsx") as z:
+            styles = z.read("xl/styles.xml").decode()
+        self.assertIn('<cellXfs count="5">', styles)
+        self.assertNotIn("n/a", (self.out / "benign_transformation_analysis_ahash.csv").read_text())
+        self.assertTrue(any(r["item"] in ALTERING for r in hashes))
+
+    def test_stops_if_a_mask_share_is_missing_or_inconsistent(self):
+        for name, change in (("mask_blank", lambda r: ""), ("mask_mixed", None)):
+            src = self.copy_of(self.src, name)
+            d = rows(src / "distances.csv")
+            targets = [r for r in d if r["cell"] == "removal_a5"]
+            if change:
+                targets[0]["mask_share"] = change(targets[0])
+            else:
+                targets[1]["mask_share"] = str(float(targets[1]["mask_share"]) * 1.01)
+            with open(src / "distances.csv", "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=list(d[0]))
+                w.writeheader()
+                w.writerows(d)
+            meta = json.loads((src / "run_metadata.json").read_text())
+            meta["outputs_sha256"]["distances.csv"] = bt.sha256_file(src / "distances.csv")
+            (src / "run_metadata.json").write_text(json.dumps(meta))
+            self.assertIn("mask share", self.refused(src, self.pin, name + "_out"))
 
     def test_workbook(self):
         path = self.out / "benign_transformation_analysis.xlsx"
@@ -175,7 +273,7 @@ class EndToEnd(unittest.TestCase):
         out = self.fresh("miss_out")
         run(src, pin, out, "--allow-unpinned")
         meta = json.loads((out / "run_metadata.json").read_text())
-        self.assertEqual(meta["counts"]["missing_copies"], 1)
+        self.assertEqual(meta["counts"]["benign"]["missing_copies"], 1)
         blank = [r for r in rows(out / "benign_transformation_analysis_ahash.csv") if r["rotate_5_ahash"] == ""]
         self.assertEqual(len(blank), 1)
         self.assertEqual((blank[0]["rotate_5_d_original"], blank[0]["rotate_5_d_reference"]), ("", ""))
