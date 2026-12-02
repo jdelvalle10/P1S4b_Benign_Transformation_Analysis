@@ -44,7 +44,8 @@ def write(path, fields, rows):
 
 
 def make_sample(root, n=40, seed=1, missing=(), leading_zero=True):
-    """Write root/step3 and root/pinned. missing = [(index of original, benign cell)] copies left out (status not ok)."""
+    """Write root/step3 and root/pinned. missing = [(index of original, cell)] copies left out (status not ok);
+    about 30% of the editing copies are left out as well (status not applicable)."""
     root = Path(root)
     s3, s3b = root / "step3", root / "pinned"
     s3.mkdir(parents=True, exist_ok=True)
@@ -72,9 +73,13 @@ def make_sample(root, n=40, seed=1, missing=(), leading_zero=True):
                 cp = {h: flip(o[h], rng, rng.choice((0, 0, 1, 2, 4, 9))) for h in HASHES}
                 hash_rows.append(dict(image_id=iid, half=half, item=cell, file=f"copies/{iid}/{cell}.png",
                                       sha256="0" * 64, **cp))
+                mask = ""
+                if stratum == "altering":                   # measured share near the target, without using rng
+                    target = int(cell.rsplit("_a", 1)[1]) / 100
+                    mask = repr(target * (0.8 + ((7 * k + len(cell)) % 9) / 20))
                 for h in HASHES:
                     dist_rows.append(dict(image_id=iid, half=half, cell=cell, stratum=stratum, family="f", op="o",
-                                          level="l", target_share="", mask_share="", changed_share="", hash=h,
+                                          level="l", target_share="", mask_share=mask, changed_share="", hash=h,
                                           distance_bits=bin(int(cp[h], 16) ^ int(o[h], 16)).count("1")))
             k += 1
     write(s3 / "hashes.csv", ["image_id", "half", "item", "file", "sha256"] + list(HASHES), hash_rows)
