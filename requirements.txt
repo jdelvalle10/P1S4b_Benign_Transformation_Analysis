@@ -1,0 +1,2 @@
+# No third-party package: benign_transformation_analysis.py uses only the Python standard library.
+# Tested on CPython 3.12 (the reference environment, 3.12.0).
