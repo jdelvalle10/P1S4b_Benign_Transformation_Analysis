@@ -28,7 +28,7 @@ It uses **only the Python standard library**: no package to install, and no pack
 
 ## Where this script sits in the experiment
 
-The 21 steps of the experiment protocol (version 4.1, 2 December 2026; design approved 29 October 2026). Each script reads only the output of the scripts before it.
+The 21 steps of the experiment protocol (version 4.2, 3 December 2026; design approved 29 October 2026). Each script reads only the output of the scripts before it.
 
 ```mermaid
 flowchart TB
@@ -69,11 +69,10 @@ flowchart TB
     S14["14. Uncertainty<br/>bootstrap, beta-binomial<br/><b>P1S4</b>"]
     S15["15. Cell check<br/><b>P1S4</b>"]
     S16["16. Held-out validation<br/><i>not used for now</i>"]
-    S17["17. Sweep 2,145<br/>threshold pairs"]
-    S18["18. Map: heatmaps,<br/>trade-off front"]
-    S19["19. Break down by edit,<br/>area and cell"]
-    S20["20. Compare hashes"]
-    S11b --> S11c --> S11d --> S12 --> S13 --> S14 --> S15 --> S16 --> S17 --> S18 --> S19 --> S20
+    S17["17. Error rates against t,<br/>four hashes together;<br/>FNR against FPR<br/><b>P1S5</b>"]
+    S19["19. Break down by edit,<br/>area and cell<br/><b>P1S5</b><br/><i>Q4 not yet</i>"]
+    S20["20. Compare hashes<br/>(paired)<br/><b>P1S5</b>"]
+    S11b --> S11c --> S11d --> S12 --> S13 --> S14 --> S15 --> S16 --> S17 --> S19 --> S20
   end
   subgraph F["F. Report"]
     direction LR
@@ -85,12 +84,12 @@ flowchart TB
   classDef manual fill:#eeeeee,stroke:#888888,color:#333333
   classDef pending fill:#ffffff,stroke:#999999,color:#555555,stroke-dasharray:4 3
   class S11c,S11d this
-  class S3,S4,S5,S6,S7,S8,S9,S10,S9b,S11,S11b,S12,S13,S14,S15 other
+  class S3,S4,S5,S6,S7,S8,S9,S10,S9b,S11,S11b,S12,S13,S14,S15,S17,S19,S20 other
   class S1,S2 manual
-  class S16,S17,S18,S19,S20,S21 pending
+  class S16,S21 pending
 ```
 
-**Dark blue:** this repository (P1S4b), protocol steps 11c and 11d. **Light blue:** the other finished scripts (P1S1 · P1S1_COCO_Dataset_Retriever, step 3; P1S2 · P1S2_Copy_Generator, steps 4–7; P1S3 · P1S3_Hash_Distances, steps 8–10; P1S3b · P1S3b_Pinned_Reference, step 9b; P1S4 · P1S4_Analysis_P1_Error_curves, steps 11a–15). **Grey:** protocol documents, not scripts. **Dashed:** scripts not written yet, or steps not used for now.
+**Dark blue:** this repository (P1S4b), protocol steps 11c and 11d. **Light blue:** the other finished scripts (P1S1 · P1S1_COCO_Dataset_Retriever, step 3; P1S2 · P1S2_Copy_Generator, steps 4–7; P1S3 · P1S3_Hash_Distances, steps 8–10; P1S3b · P1S3b_Pinned_Reference, step 9b; P1S4 · P1S4_Analysis_P1_Error_curves, steps 11a–15; P1S5 · P1S5_Analysis_P2_Hash_Comparison, steps 17, 19 and 20). Step 18 was dropped in protocol v4.2. **Grey:** protocol documents, not scripts. **Dashed:** scripts not written yet, or steps not used for now.
 
 ## What it does
 
